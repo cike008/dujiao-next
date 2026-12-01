@@ -13,7 +13,8 @@
 #   EXPECTED_ENV_FILE 可选，升级成功后写入新镜像/版本的安全自检基线（默认 /home/deploy/ops/dujiao-security/expected.env）
 # 其余路径/容器名见下方默认值，可用同名环境变量覆盖。
 #
-# 数据库只做备份，从不覆盖；失败时只恢复 compose 文件和镜像。
+# 数据库只做备份，从不自动覆盖；失败时恢复 compose 文件和镜像并确认旧镜像恢复健康，
+# 若旧镜像起不来（例如新镜像已迁移数据库），会打印用备份 dump 手工恢复的命令。
 set -euo pipefail
 umask 077
 
@@ -51,14 +52,54 @@ COMPOSE_BACKUP="$ROLLOUT_DIR/docker-compose.yml.before"
 COMPOSE_CANDIDATE="$ROLLOUT_DIR/docker-compose.yml.candidate"
 changed=0
 
+wait_backend_healthy() {
+  local state
+  for _ in $(seq 1 60); do
+    state="$(docker inspect "$CONTAINER" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' 2>/dev/null || true)"
+    if [[ "$state" == "healthy" ]] && curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null | grep -q '"status":"ok"'; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+print_db_restore_hint() {
+  cat >&2 <<HINT
+If the old image fails because the new image already migrated the database,
+restore the pre-upgrade dump (this overwrites current data; take a fresh dump first):
+  docker exec -i $POSTGRES_CONTAINER sh -ec 'pg_restore -U "\$POSTGRES_USER" -d "\$POSTGRES_DB" --clean --if-exists --no-owner' < $BACKUP_DIR/postgres.dump
+  cd $APP_DIR && docker compose up -d --no-deps $SERVICE
+HINT
+}
+
 rollback() {
   local status=$?
   if [[ $status -eq 0 || $changed -eq 0 ]]; then
     return
   fi
-  echo "Deployment failed; restoring the previous compose file and backend image." >&2
-  cp "$COMPOSE_BACKUP" "$COMPOSE_FILE"
-  (cd "$APP_DIR" && docker compose up -d --no-deps "$SERVICE") || true
+  trap - EXIT
+  echo "Deployment failed; restoring the previous compose file and backend image ($OLD_IMAGE)." >&2
+  if ! cp "$COMPOSE_BACKUP" "$COMPOSE_FILE"; then
+    echo "ROLLBACK FAILED: could not restore $COMPOSE_FILE from $COMPOSE_BACKUP." >&2
+    print_db_restore_hint
+    exit "$status"
+  fi
+  if ! (cd "$APP_DIR" && docker compose up -d --no-deps "$SERVICE"); then
+    echo "ROLLBACK FAILED: docker compose up for $SERVICE returned an error." >&2
+    print_db_restore_hint
+    exit "$status"
+  fi
+  echo "Waiting for the previous image to become healthy." >&2
+  if wait_backend_healthy && docker inspect "$CONTAINER" --format '{{.Config.Image}}' | grep -Fqx "$OLD_IMAGE"; then
+    echo "Rollback completed: $CONTAINER is healthy on $OLD_IMAGE. The upgrade did NOT happen." >&2
+    echo "Database was not restored; backup is at $BACKUP_DIR/postgres.dump if needed." >&2
+  else
+    echo "ROLLBACK FAILED: $CONTAINER is not healthy on $OLD_IMAGE. The site may be down." >&2
+    docker logs --tail 30 "$CONTAINER" >&2 || true
+    print_db_restore_hint
+  fi
+  exit "$status"
 }
 trap rollback EXIT
 
@@ -111,13 +152,7 @@ changed=1
 (cd "$APP_DIR" && docker compose up -d --no-deps "$SERVICE")
 
 echo "Waiting for the backend to become healthy."
-for _ in $(seq 1 60); do
-  state="$(docker inspect "$CONTAINER" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' 2>/dev/null || true)"
-  if [[ "$state" == "healthy" ]] && curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null; then
-    break
-  fi
-  sleep 2
-done
+wait_backend_healthy || true
 
 docker inspect "$CONTAINER" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' | grep -qx healthy
 curl -fsS --max-time 10 "$HEALTH_URL" | grep -q '"status":"ok"'
