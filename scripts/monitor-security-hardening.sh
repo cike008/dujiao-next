@@ -21,12 +21,27 @@ cleanup() {
 trap cleanup EXIT
 
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+was_failed=0
+[[ -f "$FAILURE_FILE" ]] && was_failed=1
+
+# 失败或从失败恢复时发 Telegram；发送失败只记日志，不影响监控结果。
+notify() {
+  local env_file="$OPS_DIR/alert.env"
+  [[ -f "$env_file" ]] || return 0
+  # shellcheck disable=SC1090
+  source "$env_file"
+  [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]] || return 0
+  curl -fsS -m 15 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+    --data-urlencode "text=$1" || echo "[$started_at] telegram notify failed" >>"$LOG_FILE"
+}
 if bash "$VERIFY_SCRIPT" >"$output_file" 2>&1; then
   {
     echo "[$started_at] status=ok"
     cat "$output_file"
   } >>"$LOG_FILE"
   rm -f "$FAILURE_FILE"
+  if [[ "$was_failed" == 1 ]]; then notify "✅ [$(hostname)] 安全自检已恢复正常（$started_at）"; fi
 else
   status=$?
   {
@@ -35,6 +50,9 @@ else
   } >>"$LOG_FILE"
   cp "$output_file" "$FAILURE_FILE"
   logger -t dujiao-security-monitor "security verification failed; see $FAILURE_FILE" || true
+  notify "❌ [$(hostname)] 安全自检失败（$started_at）
+失败位置：$(grep '^== ' "$output_file" | tail -1 || true)
+详情：$FAILURE_FILE"
 fi
 
 tail -n "$MAX_LOG_LINES" "$LOG_FILE" >"$trimmed_log"
