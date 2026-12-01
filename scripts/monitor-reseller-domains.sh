@@ -40,10 +40,16 @@ notify() {
 if [[ -n "${DOMAINS:-}" ]]; then
   domains="$DOMAINS"
 else
-  # 只读查询；表与字段见 reseller_domains（type=custom, status=active, 未软删除）
-  domains="$(docker exec -i "$POSTGRES_CONTAINER" sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' \
-    <<<"select domain from reseller_domains where type='custom' and status='active' and deleted_at is null order by id;" \
-    | tr '\n' ' ')" || { notify "❌ 分销域名体检无法读取域名列表（数据库不可用？）"; exit 1; }
+  # 只读查询；表与字段见 reseller_domains（type=custom, status=active, 未软删除）。
+  # 同时取出验证值写进临时文件，供检查脚本核对完整 TXT（不写日志）。
+  rows="$(docker exec -i "$POSTGRES_CONTAINER" sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F " "' \
+    <<<"select domain, coalesce(verification_token, '') from reseller_domains where type='custom' and status='active' and deleted_at is null order by id;")" \
+    || { notify "❌ 分销域名体检无法读取域名列表（数据库不可用？）"; exit 1; }
+  TOKENS_FILE="$(mktemp)"
+  trap 'rm -f "$TOKENS_FILE"' EXIT
+  printf '%s\n' "$rows" | awk 'NF == 2' >"$TOKENS_FILE"
+  export TOKENS_FILE
+  domains="$(printf '%s\n' "$rows" | awk 'NF >= 1 { print $1 }' | tr '\n' ' ')"
 fi
 domains="$(echo "$domains" | xargs)"
 if [[ -z "$domains" ]]; then

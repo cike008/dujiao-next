@@ -8,6 +8,8 @@
 #   EXPECT_IP     期望的 A 记录（留空则只要求存在 A 记录）
 #   MIN_CERT_DAYS 证书剩余天数低于该值时报失败（默认 21）
 #   RESOLVER      查询 DNS 的公共解析器（默认 1.1.1.1，避开本机代理的假 IP）
+#   TOKENS_FILE   可选，每行「域名 完整验证值」（moshshop-verification=...）；有对应行时 TXT 必须与之完全一致，
+#                 否则只检查前缀。monitor-reseller-domains.sh 会从数据库生成这个文件。
 #
 # 退出码: 全部通过为 0；任一域名有失败项为 1。适合放进 cron / CI 做证书到期和接入监控。
 set -u
@@ -64,8 +66,21 @@ for domain in "$@"; do
     pass "A record: $ips"
   fi
   txt="$(dns_short TXT "_moshshop-verify.$domain" | tr -d '"')"
-  if [[ "$txt" == moshshop-verification=* ]]; then
-    pass "ownership TXT present"
+  want_token=""
+  if [[ -n "${TOKENS_FILE:-}" && -r "$TOKENS_FILE" ]]; then
+    want_token="$(awk -v d="$domain" '$1 == d { print $2; exit }' "$TOKENS_FILE")"
+  fi
+  if [[ -n "$want_token" ]]; then
+    # 不在输出里打印验证值，避免写进日志或告警。
+    if grep -Fqx -- "$want_token" <<<"$txt"; then
+      pass "ownership TXT matches stored token"
+    elif [[ -n "$txt" ]]; then
+      fail "ownership TXT _moshshop-verify.$domain does not match the stored token"
+    else
+      fail "ownership TXT _moshshop-verify.$domain missing"
+    fi
+  elif grep -q '^moshshop-verification=' <<<"$txt"; then
+    pass "ownership TXT present (prefix only; no stored token to compare)"
   else
     fail "ownership TXT _moshshop-verify.$domain missing"
   fi
