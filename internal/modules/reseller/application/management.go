@@ -69,12 +69,15 @@ func verificationTXTName(domain string) string {
 }
 
 // verifyCustomDomainOwnership 校验自定义域名的 DNS TXT 记录是否包含提交时签发的令牌。
-// 仅对尚未验证、且持有令牌的自定义域名生效；系统子域与已验证域名不重复校验。
+// 系统子域与已验证域名不重复校验。尚未验证却没有令牌的自定义域名（引入 TXT 校验之前提交的历史记录）
+// 一律视为校验失败：需要分销商删除后重新提交以签发令牌，不能凭人工审批直接生效。
 func (s *ManagementService) verifyCustomDomainOwnership(ctx context.Context, domain *resellerdomain.Domain) error {
 	if domain == nil || domain.Type != resellerdomain.DomainTypeCustom ||
-		domain.VerificationStatus == resellerdomain.DomainVerificationVerified ||
-		strings.TrimSpace(domain.VerificationToken) == "" {
+		domain.VerificationStatus == resellerdomain.DomainVerificationVerified {
 		return nil
+	}
+	if strings.TrimSpace(domain.VerificationToken) == "" {
+		return resellercontract.ErrDomainVerificationFailed
 	}
 	if s.lookupTXT == nil {
 		return resellercontract.ErrDomainVerificationFailed

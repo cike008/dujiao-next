@@ -1,6 +1,7 @@
 package integrationtest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -297,7 +298,26 @@ func TestAdminResellerManagementListProfilesFilters(t *testing.T) {
 func TestAdminResellerManagementApproveDomain(t *testing.T) {
 	h, db := setupAdminResellerManagementHandlerTest(t)
 	profile := seedAdminResellerManagementProfile(t, db, resellerdomain.ProfileStatusActive)
-	domain := resellerdomain.Domain{ResellerID: profile.ID, Domain: "custom.example.test", Type: resellerdomain.DomainTypeCustom, VerificationStatus: resellerdomain.DomainVerificationPending, Status: resellerdomain.DomainStatusPendingReview}
+	const token = "moshshop-verification=0123456789abcdef"
+	h.ResellerManagementService.SetTXTResolver(func(context.Context, string) ([]string, error) { return []string{token}, nil })
+
+	// 没有令牌的历史待审域名：即使 DNS 有记录也不能批准。
+	legacy := resellerdomain.Domain{ResellerID: profile.ID, Domain: "legacy.example.test", Type: resellerdomain.DomainTypeCustom, VerificationStatus: resellerdomain.DomainVerificationPending, Status: resellerdomain.DomainStatusPendingReview}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatalf("create legacy domain failed: %v", err)
+	}
+	lc, legacyRecorder := newAdminResellerManagementContext(http.MethodPost, fmt.Sprintf("/admin/resellers/domains/%d/approve", legacy.ID), strings.NewReader(`{}`))
+	lc.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", legacy.ID)}}
+	adminResellerManagementHTTP(h).ApproveDomain(lc)
+	if !strings.Contains(legacyRecorder.Body.String(), `"status_code":400`) {
+		t.Fatalf("tokenless legacy domain must be rejected, got %d body=%s", legacyRecorder.Code, legacyRecorder.Body.String())
+	}
+	var legacyLoaded resellerdomain.Domain
+	if err := db.First(&legacyLoaded, legacy.ID).Error; err != nil || legacyLoaded.Status != resellerdomain.DomainStatusPendingReview {
+		t.Fatalf("tokenless legacy domain must stay pending: %+v err=%v", legacyLoaded, err)
+	}
+
+	domain := resellerdomain.Domain{ResellerID: profile.ID, Domain: "custom.example.test", Type: resellerdomain.DomainTypeCustom, VerificationToken: token, VerificationStatus: resellerdomain.DomainVerificationPending, Status: resellerdomain.DomainStatusPendingReview}
 	if err := db.Create(&domain).Error; err != nil {
 		t.Fatalf("create domain failed: %v", err)
 	}

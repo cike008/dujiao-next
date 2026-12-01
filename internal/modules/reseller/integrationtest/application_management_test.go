@@ -353,6 +353,19 @@ func TestResellerManagementSubmitAndApproveCustomDomain(t *testing.T) {
 	if _, err := svc.ApproveDomain(context.Background(), 9, domain.ID); err != nil {
 		t.Fatalf("re-enabling a verified domain must not require DNS: %v", err)
 	}
+
+	// 引入 TXT 校验前提交、没有令牌的待审自定义域名不能被直接批准。
+	if err := db.Model(&resellerdomain.Domain{}).Where("id = ?", second.ID).Update("verification_token", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.SetTXTResolver(func(_ context.Context, n string) ([]string, error) { return []string{"moshshop-verification=", n}, nil })
+	if _, err := svc.ApproveDomain(context.Background(), 9, second.ID); !errors.Is(err, resellercontract.ErrDomainVerificationFailed) {
+		t.Fatalf("legacy tokenless domain must fail verification, got %v", err)
+	}
+	legacy, err := resellergormstore.New(db).GetDomainByID(second.ID)
+	if err != nil || legacy.Status != resellerdomain.DomainStatusPendingReview || legacy.VerificationStatus != resellerdomain.DomainVerificationPending {
+		t.Fatalf("legacy tokenless domain must stay pending: %+v err=%v", legacy, err)
+	}
 }
 
 func TestResellerManagementSystemDomainRequestStaysPendingUntilApproval(t *testing.T) {
