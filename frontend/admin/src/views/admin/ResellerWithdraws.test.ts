@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   api.getResellerWithdraws.mockResolvedValue({ data: { data: [] } })
   api.getResellerSettlementSettings.mockResolvedValue({ data: { data: { confirm_days: 7 } } })
-  api.updateResellerSettlementSettings.mockResolvedValue({ data: { data: { confirm_days: 0 } } })
+  api.updateResellerSettlementSettings.mockResolvedValue({ data: { data: { confirm_days: 1 } } })
 })
 afterEach(() => cleanup?.())
 async function mount() {
@@ -31,16 +31,16 @@ async function mount() {
   return root
 }
 describe('reseller settlement settings', () => {
-  it('loads current days and saves an explicit zero', async () => {
+  it('loads current days and saves the minimum one day', async () => {
     const root = await mount()
     const input = root.querySelector<HTMLInputElement>('#reseller-confirm-days')!
     expect(input.value).toBe('7')
-    input.value = '0'
+    input.value = '1'
     input.dispatchEvent(new Event('input'))
     await nextTick()
     root.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
-    expect(api.updateResellerSettlementSettings).toHaveBeenCalledWith(0)
+    expect(api.updateResellerSettlementSettings).toHaveBeenCalledWith(1)
     expect(notices.notifySuccess).toHaveBeenCalled()
   })
   it('blocks saving when the current policy cannot be loaded', async () => {

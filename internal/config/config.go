@@ -321,7 +321,7 @@ type ResellerConfig struct {
 	// ReservedSubdomains 额外禁止分配给分销商的子域标签，与内置保留清单合并生效。
 	ReservedSubdomains []string `mapstructure:"reserved_subdomains"`
 	SelfApplyEnabled   bool     `mapstructure:"self_apply_enabled"`
-	// SettlementConfirmDays 分销利润入账后转为可提现的确认天数（0 表示即时到账）。
+	// SettlementConfirmDays 分销利润入账后转为可提现的确认天数（最少 1 天，小于 1 按 1 处理）。
 	SettlementConfirmDays int `mapstructure:"settlement_confirm_days"`
 }
 

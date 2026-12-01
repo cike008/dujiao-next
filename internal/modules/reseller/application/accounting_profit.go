@@ -33,14 +33,27 @@ func readSettlementSetting(store interface {
 	if setting == nil {
 		return &resellerdomain.SettlementSetting{ID: 1, ConfirmDays: fallback}, nil
 	}
-	if setting.ConfirmDays < 0 || setting.ConfirmDays > 3650 {
+	if setting.ConfirmDays < 0 || setting.ConfirmDays > maxSettlementConfirmDays {
 		return nil, resellercontract.ErrWithdrawAmountInvalid
+	}
+	if setting.ConfirmDays < minSettlementConfirmDays {
+		// 历史上允许保存 0（即时可提现）；按下限处理，避免利润在退款窗口内就被提走。
+		clamped := *setting
+		clamped.ConfirmDays = minSettlementConfirmDays
+		return &clamped, nil
 	}
 	return setting, nil
 }
 
+// 结算确认天数下限为 1：利润在支付回调时入账，不等发货/退款窗口；0 天会让分销商在订单退款前提走利润，
+// 退款后余额变负、已打款无法追回，差额由平台承担。
+const (
+	minSettlementConfirmDays = 1
+	maxSettlementConfirmDays = 3650
+)
+
 func (s *AccountingLedgerService) UpdateSettlementSetting(days int) (*resellerdomain.SettlementSetting, error) {
-	if days < 0 || days > 3650 {
+	if days < minSettlementConfirmDays || days > maxSettlementConfirmDays {
 		return nil, resellercontract.ErrWithdrawAmountInvalid
 	}
 	setting := &resellerdomain.SettlementSetting{ID: 1, ConfirmDays: days, UpdatedAt: time.Now()}
@@ -57,12 +70,11 @@ type AccountingLedgerService struct {
 }
 
 func NewAccountingLedgerService(store resellercontract.AccountingLedgerStore, confirmDays int) *AccountingLedgerService {
-	const maxConfirmDays = 3650
-	if confirmDays < 0 {
-		confirmDays = 0
+	if confirmDays < minSettlementConfirmDays {
+		confirmDays = minSettlementConfirmDays
 	}
-	if confirmDays > maxConfirmDays {
-		confirmDays = maxConfirmDays
+	if confirmDays > maxSettlementConfirmDays {
+		confirmDays = maxSettlementConfirmDays
 	}
 	return &AccountingLedgerService{store: store, confirmDays: confirmDays}
 }
@@ -124,9 +136,6 @@ func (s *AccountingLedgerService) PostOrderProfit(store resellercontract.Account
 		AvailableAt:    &availableAt,
 		CreatedAt:      now,
 		UpdatedAt:      now,
-	}
-	if setting.ConfirmDays == 0 {
-		entry.Status = resellerdomain.LedgerStatusAvailable
 	}
 	if entry.Currency == "" {
 		entry.Currency = strings.TrimSpace(order.Currency)

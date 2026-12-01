@@ -213,7 +213,7 @@ onMounted(() => {
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="saveSettlement">
           <div class="space-y-2">
             <Label for="reseller-confirm-days">{{ t('admin.resellerWithdraws.confirmDays') }}</Label>
-            <Input id="reseller-confirm-days" v-model="settlementDays" type="number" min="0" max="3650" step="1" required class="w-40" :disabled="!settlementLoaded || settlementBusy" />
+            <Input id="reseller-confirm-days" v-model="settlementDays" type="number" min="1" max="3650" step="1" required class="w-40" :disabled="!settlementLoaded || settlementBusy" />
           </div>
           <Button type="submit" :disabled="!settlementLoaded || settlementBusy">{{ t('admin.resellerWithdraws.saveSettings') }}</Button>
           <Button v-if="!settlementLoaded" type="button" variant="outline" @click="fetchSettlement">{{ t('admin.resellerWithdraws.retrySettings') }}</Button>

@@ -41,10 +41,11 @@ func TestSettlementSettingsValidateDaysAndRequireAdmin(t *testing.T) {
 		admin bool
 		valid bool
 	}{
-		{`{"confirm_days":0}`, true, true}, {`{"confirm_days":3650}`, true, true},
+		{`{"confirm_days":1}`, true, true}, {`{"confirm_days":3650}`, true, true},
+		{`{"confirm_days":0}`, true, false},
 		{`{"confirm_days":-1}`, true, false}, {`{"confirm_days":3651}`, true, false},
 		{`{"confirm_days":1.5}`, true, false}, {`{}`, true, false}, {`{"confirm_days":null}`, true, false},
-		{`{"confirm_days":0}`, false, false},
+		{`{"confirm_days":1}`, false, false},
 	} {
 		stub := &settlementStub{}
 		h := adminhttp.NewAdminFinanceHandler(financeServiceStub{}, financeServiceStub{}).WithSettlementSettings(stub, nil)

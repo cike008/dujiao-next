@@ -69,7 +69,7 @@ func (h *AdminFinanceHandler) UpdateSettlementSetting(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ConfirmDays *int `json:"confirm_days" binding:"required,min=0,max=3650"`
+		ConfirmDays *int `json:"confirm_days" binding:"required,min=1,max=3650"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ginutil.RespondBindError(c, err)

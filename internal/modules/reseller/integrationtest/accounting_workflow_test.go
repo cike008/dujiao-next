@@ -364,7 +364,7 @@ func TestSettlementSettingsApplyOnlyToNewProfits(t *testing.T) {
 	if err != nil || setting.ConfirmDays != 7 {
 		t.Fatalf("fallback: %+v %v", setting, err)
 	}
-	for _, days := range []int{-1, 3651} {
+	for _, days := range []int{-1, 0, 3651} {
 		if _, err := ledger.UpdateSettlementSetting(days); err == nil {
 			t.Fatalf("accepted invalid days %d", days)
 		}
@@ -380,7 +380,7 @@ func TestSettlementSettingsApplyOnlyToNewProfits(t *testing.T) {
 	if err != nil || old.AvailableAt == nil || old.Status != resellerdomain.LedgerStatusPendingConfirm {
 		t.Fatalf("old entry: %+v %v", old, err)
 	}
-	if _, err := ledger.UpdateSettlementSetting(0); err != nil {
+	if _, err := ledger.UpdateSettlementSetting(1); err != nil {
 		t.Fatal(err)
 	}
 	if err := post(); err != nil {
@@ -395,13 +395,30 @@ func TestSettlementSettingsApplyOnlyToNewProfits(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, _ := repo.GetLedgerEntryByIdempotencyKey(fmt.Sprintf("order_profit:%d", order.ID))
-	if fresh.Status != resellerdomain.LedgerStatusAvailable {
-		t.Fatalf("zero-day profit not available: %+v", fresh)
+	if fresh.Status != resellerdomain.LedgerStatusPendingConfirm || fresh.AvailableAt == nil || fresh.AvailableAt.Before(time.Now().Add(23*time.Hour)) {
+		t.Fatalf("one-day profit must stay pending for about a day: %+v", fresh)
 	}
 	restarted := resellerapplication.NewAccountingLedgerService(repo, 30)
 	setting, err = restarted.GetSettlementSetting()
-	if err != nil || setting.ConfirmDays != 0 {
-		t.Fatalf("persisted zero lost: %+v %v", setting, err)
+	if err != nil || setting.ConfirmDays != 1 {
+		t.Fatalf("persisted setting lost: %+v %v", setting, err)
+	}
+
+	// 历史上保存过的 0 天按下限 1 天处理，新利润不会立即可提现。
+	if err := repo.SaveSettlementSetting(&resellerdomain.SettlementSetting{ID: 1, ConfirmDays: 0, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	setting, err = restarted.GetSettlementSetting()
+	if err != nil || setting.ConfirmDays != 1 {
+		t.Fatalf("legacy zero must read as 1: %+v %v", setting, err)
+	}
+	order, payment, _ = seedPaidResellerOrderSnapshot(t, db, true)
+	if err := post(); err != nil {
+		t.Fatal(err)
+	}
+	legacy, _ := repo.GetLedgerEntryByIdempotencyKey(fmt.Sprintf("order_profit:%d", order.ID))
+	if legacy.Status != resellerdomain.LedgerStatusPendingConfirm {
+		t.Fatalf("legacy zero-day setting must not make profit available immediately: %+v", legacy)
 	}
 }
 
