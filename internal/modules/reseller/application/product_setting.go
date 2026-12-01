@@ -353,22 +353,22 @@ func normalizeProductSettingInput(profile *resellerdomain.Profile, product *prod
 			return resellerdomain.ProductSetting{}, productcontract.ErrProductSKUInvalid
 		}
 		base := prices.Unit(product.ID, sku.ID, sku.PriceAmount.Decimal)
-		price, _, err := ResolveUnitAmount(profile, nil, &setting, base, sku.PriceAmount.Decimal)
+		price, rule, err := ResolveUnitAmount(profile, nil, &setting, base, sku.PriceAmount.Decimal)
 		if err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
-		if err := ValidateUnitAmount(profile, sku, base, price); err != nil {
+		if err := ValidateResolvedUnitAmount(profile, sku, base, price, rule); err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
 		return setting, nil
 	}
 	if len(product.SKUs) == 0 {
 		basePrice := prices.Unit(product.ID, 0, product.PriceAmount.Decimal)
-		price, _, err := ResolveUnitAmount(profile, &setting, nil, basePrice, product.PriceAmount.Decimal)
+		price, rule, err := ResolveUnitAmount(profile, &setting, nil, basePrice, product.PriceAmount.Decimal)
 		if err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
-		if err := ValidateUnitAmount(profile, nil, basePrice, price); err != nil {
+		if err := ValidateResolvedUnitAmount(profile, nil, basePrice, price, rule); err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
 		costPrice := product.CostPriceAmount.Decimal.Round(2)
@@ -383,11 +383,11 @@ func normalizeProductSettingInput(profile *resellerdomain.Profile, product *prod
 			continue
 		}
 		base := prices.Unit(product.ID, sku.ID, sku.PriceAmount.Decimal)
-		price, _, err := ResolveUnitAmount(profile, &setting, nil, base, sku.PriceAmount.Decimal)
+		price, rule, err := ResolveUnitAmount(profile, &setting, nil, base, sku.PriceAmount.Decimal)
 		if err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
-		if err := ValidateUnitAmount(profile, sku, base, price); err != nil {
+		if err := ValidateResolvedUnitAmount(profile, sku, base, price, rule); err != nil {
 			return resellerdomain.ProductSetting{}, err
 		}
 	}
@@ -453,10 +453,10 @@ func (s *ProductSettingService) previewSettings(profile *resellerdomain.Profile,
 		Valid:     true,
 	}
 	if productSetting == nil || productSetting.IsListed {
-		price, _, _ := ResolveUnitAmount(profile, productSetting, nil, productBase, product.PriceAmount.Decimal)
+		price, productRule, _ := ResolveUnitAmount(profile, productSetting, nil, productBase, product.PriceAmount.Decimal)
 		productItem.EffectivePrice = price.Round(2)
 		if len(product.SKUs) == 0 {
-			perr := ValidateUnitAmount(profile, nil, productBase, price)
+			perr := ValidateResolvedUnitAmount(profile, nil, productBase, price, productRule)
 			if perr == nil {
 				cost := product.CostPriceAmount.Decimal.Round(2)
 				if cost.GreaterThan(decimal.Zero) && price.LessThan(cost) {
@@ -484,9 +484,9 @@ func (s *ProductSettingService) previewSettings(profile *resellerdomain.Profile,
 			items = append(items, item)
 			continue
 		}
-		price, _, perr := ResolveUnitAmount(profile, productSetting, skuSetting, base, sku.PriceAmount.Decimal)
+		price, rule, perr := ResolveUnitAmount(profile, productSetting, skuSetting, base, sku.PriceAmount.Decimal)
 		if perr == nil {
-			perr = ValidateUnitAmount(profile, sku, base, price)
+			perr = ValidateResolvedUnitAmount(profile, sku, base, price, rule)
 		}
 		item.EffectivePrice = price.Round(2)
 		item.Valid = perr == nil
@@ -524,9 +524,9 @@ func previewValidateProductRuleAcrossSKUs(profile *resellerdomain.Profile, produ
 			continue
 		}
 		base := prices.Unit(product.ID, sku.ID, sku.PriceAmount.Decimal)
-		price, _, err := ResolveUnitAmount(profile, productSetting, nil, base, sku.PriceAmount.Decimal)
+		price, rule, err := ResolveUnitAmount(profile, productSetting, nil, base, sku.PriceAmount.Decimal)
 		if err == nil {
-			err = ValidateUnitAmount(profile, sku, base, price)
+			err = ValidateResolvedUnitAmount(profile, sku, base, price, rule)
 		}
 		if err != nil {
 			return false, previewErrorCode(err)

@@ -100,7 +100,7 @@ func (r *ResellerPricingResolver) ApplyToOrderBuildResult(tenant resellercontrac
 		if err != nil {
 			return nil, err
 		}
-		if err := validateResellerUnitAmount(profile, plan.SKU, baseUnit, resellerUnit); err != nil {
+		if err := validateResellerUnitAmount(profile, plan.SKU, baseUnit, resellerUnit, rule); err != nil {
 			return nil, err
 		}
 		quantity := decimal.NewFromInt(int64(plan.Item.Quantity))
@@ -231,9 +231,9 @@ func (r *ResellerPricingResolver) ResolveDisplayPrices(tenant resellercontract.T
 		}
 		retail := sku.PriceAmount.Decimal.Round(2)
 		base := batch.SupplyPrices.Unit(product.ID, sku.ID, retail)
-		price, _, err := resellerapplication.ResolveUnitAmount(batch.Profile, productSetting, skuSetting, base, retail)
+		price, rule, err := resellerapplication.ResolveUnitAmount(batch.Profile, productSetting, skuSetting, base, retail)
 		if err == nil {
-			err = validateResellerUnitAmount(batch.Profile, &sku, base, price)
+			err = validateResellerUnitAmount(batch.Profile, &sku, base, price, rule)
 		}
 		if err != nil {
 			// 定价配置可能在保存后因基准价/成本价/上限调整而失效；
@@ -258,9 +258,9 @@ func (r *ResellerPricingResolver) ResolveDisplayPrices(tenant resellercontract.T
 	if len(product.SKUs) == 0 {
 		retail := product.PriceAmount.Decimal.Round(2)
 		base := batch.SupplyPrices.Unit(product.ID, 0, retail)
-		price, _, err := resellerapplication.ResolveUnitAmount(batch.Profile, productSetting, nil, base, retail)
+		price, rule, err := resellerapplication.ResolveUnitAmount(batch.Profile, productSetting, nil, base, retail)
 		if err == nil {
-			err = validateResellerUnitAmount(batch.Profile, nil, base, price)
+			err = validateResellerUnitAmount(batch.Profile, nil, base, price, rule)
 		}
 		if err != nil {
 			logger.Warnw("reseller_display_price_product_hidden",
@@ -311,8 +311,8 @@ func resolveResellerUnitAmount(profile *resellerdomain.Profile, productSetting *
 	return resellerapplication.ResolveUnitAmount(profile, productSetting, skuSetting, baseUnit)
 }
 
-func validateResellerUnitAmount(profile *resellerdomain.Profile, sku *productdomain.ProductSKU, baseUnit decimal.Decimal, resellerUnit decimal.Decimal) error {
-	return resellerapplication.ValidateUnitAmount(profile, sku, baseUnit, resellerUnit)
+func validateResellerUnitAmount(profile *resellerdomain.Profile, sku *productdomain.ProductSKU, baseUnit decimal.Decimal, resellerUnit decimal.Decimal, rule resellerapplication.PricingRule) error {
+	return resellerapplication.ValidateResolvedUnitAmount(profile, sku, baseUnit, resellerUnit, rule)
 }
 
 func collectOrderPlanIDs(plans []childOrderPlan) ([]uint, []uint) {

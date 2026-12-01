@@ -81,6 +81,17 @@ func ApplyMarkupPercent(baseUnit decimal.Decimal, percent decimal.Decimal) decim
 	return baseUnit.Mul(decimal.NewFromInt(100).Add(percent)).Div(decimal.NewFromInt(100)).Round(2)
 }
 
+// ValidateResolvedUnitAmount 按 ResolveUnitAmount 的解析结果校验单价。
+// 继承模式（RuleSourceInherit）按平台零售价成交，并非分销商自行加价，因此不受最大加价比例限制；
+// 否则会员供货价明显低于零售价时，零售价相对供货价的“隐含加价”会超限，商品被隐藏或无法下单。
+// 不低于底价/成本价的校验照常执行。
+func ValidateResolvedUnitAmount(profile *resellerdomain.Profile, sku *productdomain.ProductSKU, baseUnit decimal.Decimal, resellerUnit decimal.Decimal, rule PricingRule) error {
+	if rule.Source == RuleSourceInherit {
+		profile = nil
+	}
+	return ValidateUnitAmount(profile, sku, baseUnit, resellerUnit)
+}
+
 // ValidateUnitAmount 校验分销单价不低于底价/成本价，且不超过最大加价比例。
 func ValidateUnitAmount(profile *resellerdomain.Profile, sku *productdomain.ProductSKU, baseUnit decimal.Decimal, resellerUnit decimal.Decimal) error {
 	baseUnit = baseUnit.Round(2)
