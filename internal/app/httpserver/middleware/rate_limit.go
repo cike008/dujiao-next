@@ -388,12 +388,17 @@ func (g *guestLookupGuard) key(c *gin.Context, email string) string {
 	return fmt.Sprintf("%s:%x", g.rule.Prefix, mac.Sum(nil))
 }
 
-func (g *guestLookupGuard) localCount(key string, now time.Time) (int64, int64) {
+// localCount returns the local failure count for key. When the local table is
+// full of live entries and key is absent, it reports capacityExhausted with a
+// blocking count; callers must only honour that verdict while Redis is
+// unavailable, otherwise filling the table with random emails would lock out
+// every guest.
+func (g *guestLookupGuard) localCount(key string, now time.Time) (count int64, ttl int64, capacityExhausted bool) {
 	g.local.mu.Lock()
 	defer g.local.mu.Unlock()
 	entry, ok := g.local.entries[key]
 	if ok && now.Before(entry.expiresAt) {
-		return entry.count, max(int64(1), int64(entry.expiresAt.Sub(now).Seconds()))
+		return entry.count, max(int64(1), int64(entry.expiresAt.Sub(now).Seconds())), false
 	}
 	delete(g.local.entries, key)
 	if len(g.local.entries) >= localRateLimitMaxEntries {
@@ -403,10 +408,10 @@ func (g *guestLookupGuard) localCount(key string, now time.Time) (int64, int64) 
 			}
 		}
 		if len(g.local.entries) >= localRateLimitMaxEntries {
-			return int64(g.rule.MaxRequests), int64(g.rule.BlockSeconds)
+			return int64(g.rule.MaxRequests), int64(g.rule.BlockSeconds), true
 		}
 	}
-	return 0, 0
+	return 0, 0, false
 }
 
 func (g *guestLookupGuard) warnFallback(now time.Time, err error) {
@@ -422,7 +427,7 @@ func (g *guestLookupGuard) handle(c *gin.Context) {
 		return
 	}
 	key, now := g.key(c, email), g.now()
-	count, ttl := g.localCount(key, now)
+	count, ttl, localFull := g.localCount(key, now)
 	if g.client != nil {
 		result, err := guestFailureReadScript.Run(c.Request.Context(), g.client, []string{key}).Slice()
 		if err != nil {
@@ -432,8 +437,14 @@ func (g *guestLookupGuard) handle(c *gin.Context) {
 			remoteTTL, validTTL := toInt64(result[1])
 			if !valid || !validTTL {
 				g.warnFallback(now, fmt.Errorf("invalid counter result"))
-			} else if remoteCount >= int64(g.rule.MaxRequests) && remoteTTL > 0 {
-				count, ttl = remoteCount, remoteTTL
+			} else {
+				if localFull {
+					// Redis is authoritative: a full local mirror must not block new emails.
+					count, ttl = 0, 0
+				}
+				if remoteCount >= int64(g.rule.MaxRequests) && remoteTTL > 0 {
+					count, ttl = remoteCount, remoteTTL
+				}
 			}
 		} else {
 			g.warnFallback(now, fmt.Errorf("invalid counter result shape"))

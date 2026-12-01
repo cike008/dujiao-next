@@ -331,20 +331,20 @@ func TestGuestFailureLocalWindowCapacityAndConcurrency(t *testing.T) {
 		go func() { defer wg.Done(); g.local.increment("key", rule, now) }()
 	}
 	wg.Wait()
-	if count, _ := g.localCount("key", now); count != 10 {
+	if count, _, _ := g.localCount("key", now); count != 10 {
 		t.Fatalf("concurrent failure count: %d", count)
 	}
-	if count, _ := g.localCount("key", now.Add(time.Minute)); count != 0 {
+	if count, _, _ := g.localCount("key", now.Add(time.Minute)); count != 0 {
 		t.Fatal("cooldown did not expire")
 	}
 	g.local.increment("window", rule, now)
-	if count, _ := g.localCount("window", now.Add(300*time.Second)); count != 0 {
+	if count, _, _ := g.localCount("window", now.Add(300*time.Second)); count != 0 {
 		t.Fatal("failure window did not expire")
 	}
 	for i := 0; i < localRateLimitMaxEntries; i++ {
 		g.local.increment(strconv.Itoa(i), rule, now)
 	}
-	if count, _ := g.localCount("new", now); count < 10 {
+	if count, _, full := g.localCount("new", now); count < 10 || !full {
 		t.Fatal("capacity exhaustion failed open")
 	}
 }
@@ -381,7 +381,45 @@ func TestGuestFailureKeyDoesNotExposeCredentialsOrSplitHostAliases(t *testing.T)
 	}
 }
 
-func TestGuestFailureRedisSharedAcrossInstances(t *testing.T) {
+func fillGuestGuardLocalTable(g *guestLookupGuard, now time.Time) {
+	rule := g.rule
+	rule.MaxRequests--
+	for i := 0; i < localRateLimitMaxEntries; i++ {
+		g.local.increment("filler-"+strconv.Itoa(i), rule, now)
+	}
+}
+
+func TestGuestFailureFullLocalTableFailsClosedWithoutRedis(t *testing.T) {
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0", DialTimeout: 20 * time.Millisecond, MaxRetries: -1})
+	t.Cleanup(func() { _ = client.Close() })
+	for name, c := range map[string]*redis.Client{"no redis": nil, "redis down": client} {
+		g := newGuestGuardForTest(c, time.Now)
+		fillGuestGuardLocalTable(g, time.Now())
+		if w := guestGuardRequest(guestGuardRouter(g), "ok", "new@example.com", "192.0.2.1", "pass", reseller.MainTenantContext("")); w.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s: full local table must fail closed, got %d", name, w.Code)
+		}
+	}
+}
+
+func TestGuestFailureFullLocalTableDoesNotBlockWhenRedisHealthy(t *testing.T) {
+	client := startGuestGuardTestRedis(t)
+	g := newGuestGuardForTest(client, time.Now)
+	fillGuestGuardLocalTable(g, time.Now())
+	r := guestGuardRouter(g)
+	tenant := reseller.MainTenantContext("")
+	if w := guestGuardRequest(r, "ok", "new@example.com", "192.0.2.1", "pass", tenant); w.Code != http.StatusOK {
+		t.Fatalf("full local table blocked a new email while Redis is healthy: %d", w.Code)
+	}
+	for i := 0; i < 10; i++ {
+		guestGuardRequest(r, "miss", "victim@example.com", "192.0.2.1", "bad", tenant)
+	}
+	if w := guestGuardRequest(r, "ok", "victim@example.com", "192.0.2.2", "pass", tenant); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("Redis failure limit not enforced while local table is full: %d", w.Code)
+	}
+}
+
+func startGuestGuardTestRedis(t *testing.T) *redis.Client {
+	t.Helper()
 	binary, err := exec.LookPath("redis-server")
 	if err != nil {
 		t.Skip("redis-server not installed; shared Redis test requires a local server")
@@ -406,6 +444,11 @@ func TestGuestFailureRedisSharedAcrossInstances(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return client
+}
+
+func TestGuestFailureRedisSharedAcrossInstances(t *testing.T) {
+	client := startGuestGuardTestRedis(t)
 	r1 := guestGuardRouter(newGuestGuardForTest(client, time.Now))
 	r2 := guestGuardRouter(newGuestGuardForTest(client, time.Now))
 	for i := 0; i < 10; i++ {
