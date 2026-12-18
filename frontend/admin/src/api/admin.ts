@@ -515,8 +515,8 @@ export const adminAPI = {
   updateResellerSettlementSettings: (confirm_days: number) => api.put('/admin/resellers/settlement-settings', { confirm_days }),
   rejectResellerWithdraw: (id: number, data: { reason?: string }) =>
     api.post(`/admin/resellers/withdraws/${id}/reject`, data),
-  payResellerWithdraw: (id: number) =>
-    api.post(`/admin/resellers/withdraws/${id}/pay`, {}),
+  payResellerWithdraw: (id: number, data?: { fee_amount?: string }) =>
+    api.post(`/admin/resellers/withdraws/${id}/pay`, data ?? {}),
   getResellerProfiles: (params?: Record<string, unknown>) =>
     api.get('/admin/resellers/profiles', { params }),
   getResellerProfile: (id: number) =>
@@ -609,7 +609,7 @@ export const adminAPI = {
   batchUpsertMemberLevelPrices: (data: { prices: Partial<AdminMemberLevelPrice>[] }) => api.post('/admin/member-level-prices/batch', data),
   deleteMemberLevelPrice: (id: number) => api.delete(`/admin/member-level-prices/${id}`),
   getUserProductPrices: (params: { user_id: number; page?: number; page_size?: number }) => api.get('/admin/member-user-prices', { params }),
-  batchUpsertUserProductPrices: (data: { prices: { user_id: number; product_id: number; sku_id: number; price_amount: number }[] }) =>
+  batchUpsertUserProductPrices: (data: { prices: { user_id: number; product_id: number; sku_id: number; price_amount: number; discount_rate?: number }[] }) =>
     api.post('/admin/member-user-prices/batch', data),
   deleteUserProductPrice: (id: number) => api.delete(`/admin/member-user-prices/${id}`),
   setUserMemberLevel: (userId: number, memberLevelId: number) => api.put(`/admin/users/${userId}/member-level`, { member_level_id: memberLevelId }),

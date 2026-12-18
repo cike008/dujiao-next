@@ -33,6 +33,8 @@ var (
 	ErrSiteConfigNotFound = errors.New("reseller site config not found")
 	// ErrPriceBelowBase 表示分销价低于底价或成本价。
 	ErrPriceBelowBase = errors.New("reseller price below base")
+	// ErrDefaultMarkupInvalid 表示默认加价的数值或精度不合法。
+	ErrDefaultMarkupInvalid = errors.New("invalid reseller default markup")
 	// ErrMarkupExceeded 表示加价超过资料上限。
 	ErrMarkupExceeded = errors.New("reseller markup exceeded")
 	// ErrPricingModeInvalid 表示定价模式不合法。
@@ -47,6 +49,8 @@ var (
 	ErrWithdrawCurrencyUnavailable = errors.New("reseller withdraw currency unavailable")
 	// ErrWithdrawStatusInvalid 表示提现状态流转不合法。
 	ErrWithdrawStatusInvalid = errors.New("reseller withdraw status invalid")
+	// ErrWithdrawFeeInvalid 表示打款手续费不合法（为负或不小于提现金额）。
+	ErrWithdrawFeeInvalid = errors.New("reseller withdraw fee invalid")
 	// ErrBalanceAccountFrozen 表示余额账户已冻结。
 	ErrBalanceAccountFrozen = errors.New("reseller balance account frozen")
 	// ErrOrderNotFound 表示分销视角下订单不存在。

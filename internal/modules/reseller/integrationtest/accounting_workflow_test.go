@@ -5,6 +5,7 @@ import (
 	"fmt"
 	admindomain "github.com/dujiao-next/internal/modules/identity/admin/domain"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,9 +53,15 @@ func newResellerAccountingTestHarness(store *resellergormstore.Store, confirmDay
 	}
 }
 
+var resellerTestSeq atomic.Int64
+
+func uniqueResellerTestSeq() int64 {
+	return time.Now().UnixNano() + resellerTestSeq.Add(1)
+}
+
 func openResellerAccountingServiceTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("file:reseller_accounting_service_%d?mode=memory&cache=shared", time.Now().UnixNano())
+	dsn := fmt.Sprintf("file:reseller_accounting_service_%d?mode=memory&cache=shared", uniqueResellerTestSeq())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
@@ -81,7 +88,7 @@ func openResellerAccountingServiceTestDB(t *testing.T) *gorm.DB {
 
 func seedResellerAccountingProfile(t *testing.T, db *gorm.DB) resellerdomain.Profile {
 	t.Helper()
-	user := userdomain.User{Email: fmt.Sprintf("reseller-%d@example.test", time.Now().UnixNano()), PasswordHash: "x"}
+	user := userdomain.User{Email: fmt.Sprintf("reseller-%d@example.test", uniqueResellerTestSeq()), PasswordHash: "x"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatalf("create reseller user failed: %v", err)
 	}
@@ -221,7 +228,7 @@ func TestResellerAccountingServiceApplyUserWithdrawRequiresActiveNormalProfile(t
 
 func seedPaidResellerOrderSnapshot(t *testing.T, db *gorm.DB, eligible bool) (orderdomain.Order, paymentdomain.Payment, resellerdomain.OrderSnapshot) {
 	t.Helper()
-	user := userdomain.User{Email: fmt.Sprintf("buyer-%d@example.test", time.Now().UnixNano()), PasswordHash: "x"}
+	user := userdomain.User{Email: fmt.Sprintf("buyer-%d@example.test", uniqueResellerTestSeq()), PasswordHash: "x"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatalf("create user failed: %v", err)
 	}
@@ -232,7 +239,7 @@ func seedPaidResellerOrderSnapshot(t *testing.T, db *gorm.DB, eligible bool) (or
 	resellerID := profile.ID
 	now := time.Now()
 	order := orderdomain.Order{
-		OrderNo:              fmt.Sprintf("DJ-RES-%d", now.UnixNano()),
+		OrderNo:              fmt.Sprintf("DJ-RES-%d", uniqueResellerTestSeq()),
 		UserID:               user.ID,
 		Status:               constants.OrderStatusPaid,
 		TotalAmount:          money.FromDecimal(decimal.NewFromInt(130)),
@@ -727,7 +734,7 @@ func TestResellerAccountingRejectWithdrawUnlocksLedgers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply withdraw failed: %v", err)
 	}
-	reviewed, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionReject, "bad account")
+	reviewed, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionReject, "bad account", money.FromDecimal(decimal.Zero))
 	if err != nil {
 		t.Fatalf("reject withdraw failed: %v", err)
 	}
@@ -757,7 +764,7 @@ func TestResellerAccountingPayWithdrawMarksLedgersWithdrawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("apply withdraw failed: %v", err)
 	}
-	reviewed, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "")
+	reviewed, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.Zero))
 	if err != nil {
 		t.Fatalf("pay withdraw failed: %v", err)
 	}
@@ -810,14 +817,14 @@ func TestWithdrawPayRevalidatesRiskAndLockedFunds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, ""); err == nil {
+			if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.Zero)); err == nil {
 				t.Fatal("unsafe payout accepted")
 			}
 			stored, _ := repo.GetWithdrawRequestByID(req.ID)
 			if stored.Status != resellerdomain.WithdrawStatusPending {
 				t.Fatal("rejected payout mutated request")
 			}
-			if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionReject, "risk review"); err != nil {
+			if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionReject, "risk review", money.FromDecimal(decimal.Zero)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -986,10 +993,10 @@ func TestPostgresConcurrentRefundDeductionsPreserveProfit(t *testing.T) {
 			t.Fatalf("unexpected withdrawal error: %v", withdrawal.err)
 		}
 		if withdrawal.err == nil {
-			if _, err := svc.withdraw.ReviewWithdraw(admin.ID, withdrawal.request.ID, resellercontract.WithdrawActionPay, "after refund"); err == nil {
+			if _, err := svc.withdraw.ReviewWithdraw(admin.ID, withdrawal.request.ID, resellercontract.WithdrawActionPay, "after refund", money.FromDecimal(decimal.Zero)); err == nil {
 				t.Fatal("refunded profit was approved for payout")
 			}
-			if _, err := svc.withdraw.ReviewWithdraw(admin.ID, withdrawal.request.ID, resellercontract.WithdrawActionReject, "refunded"); err != nil {
+			if _, err := svc.withdraw.ReviewWithdraw(admin.ID, withdrawal.request.ID, resellercontract.WithdrawActionReject, "refunded", money.FromDecimal(decimal.Zero)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1046,11 +1053,11 @@ func verifyConcurrentWithdrawalFunds(t *testing.T, db *gorm.DB) {
 	if successes != 1 {
 		t.Fatalf("expected one accepted withdrawal, got %d", successes)
 	}
-	if _, err := svc.withdraw.ReviewWithdraw(admin.ID, accepted.ID, resellercontract.WithdrawActionPay, ""); err != nil {
+	if _, err := svc.withdraw.ReviewWithdraw(admin.ID, accepted.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.Zero)); err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range []string{resellercontract.WithdrawActionPay, resellercontract.WithdrawActionReject} {
-		if _, err := svc.withdraw.ReviewWithdraw(admin.ID, accepted.ID, action, "duplicate"); err == nil {
+		if _, err := svc.withdraw.ReviewWithdraw(admin.ID, accepted.ID, action, "duplicate", money.FromDecimal(decimal.Zero)); err == nil {
 			t.Fatalf("repeated review accepted: %s", action)
 		}
 	}
@@ -1064,6 +1071,79 @@ func verifyConcurrentWithdrawalFunds(t *testing.T, db *gorm.DB) {
 	}
 	if len(paid) != 1 || paid[0].Status != resellerdomain.LedgerStatusWithdrawn || paid[0].Amount.String() != "10.00" {
 		t.Fatalf("funds changed: %+v", paid)
+	}
+}
+
+func TestResellerAccountingPayWithdrawRecordsManualFee(t *testing.T) {
+	db := openResellerAccountingServiceTestDB(t)
+	profile := seedResellerAccountingProfile(t, db)
+	now := time.Now()
+	row := resellerdomain.LedgerEntry{ResellerID: profile.ID, Type: resellerdomain.LedgerTypeOrderProfit, Amount: money.FromDecimal(decimal.NewFromInt(10)), Currency: "USD", IdempotencyKey: "order_profit:pay-fee", Status: resellerdomain.LedgerStatusAvailable, AvailableAt: &now}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("seed ledger failed: %v", err)
+	}
+	repo := resellergormstore.New(db)
+	svc := newResellerAccountingTestHarness(repo, 0)
+	req, err := svc.withdraw.ApplyWithdraw(profile.ID, resellercontract.WithdrawApplyInput{Amount: decimal.NewFromInt(10), Currency: "USD", Channel: "usdt", Account: "T-address"})
+	if err != nil {
+		t.Fatalf("apply withdraw failed: %v", err)
+	}
+	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.RequireFromString("1.5"))); err != nil {
+		t.Fatalf("pay withdraw with fee failed: %v", err)
+	}
+	var stored resellerdomain.WithdrawRequest
+	if err := db.First(&stored, req.ID).Error; err != nil {
+		t.Fatalf("load withdraw failed: %v", err)
+	}
+	if stored.Status != resellerdomain.WithdrawStatusPaid {
+		t.Fatalf("expected paid, got %s", stored.Status)
+	}
+	if got := stored.FeeAmount.Decimal.StringFixed(2); got != "1.50" {
+		t.Fatalf("fee amount must persist, got %s", got)
+	}
+	// 手续费只记录在提现单上，不改变余额口径：整笔提现已完成，账户归零。
+	var balance resellerdomain.BalanceAccount
+	if err := db.Where("reseller_id = ? AND currency = ?", profile.ID, "USD").First(&balance).Error; err != nil {
+		t.Fatalf("load balance failed: %v", err)
+	}
+	if balance.AvailableAmountCache.String() != "0.00" || balance.LockedAmountCache.String() != "0.00" {
+		t.Fatalf("fee must not change balance caches, got %+v", balance)
+	}
+}
+
+func TestResellerAccountingPayWithdrawRejectsInvalidFee(t *testing.T) {
+	db := openResellerAccountingServiceTestDB(t)
+	profile := seedResellerAccountingProfile(t, db)
+	now := time.Now()
+	row := resellerdomain.LedgerEntry{ResellerID: profile.ID, Type: resellerdomain.LedgerTypeOrderProfit, Amount: money.FromDecimal(decimal.NewFromInt(10)), Currency: "USD", IdempotencyKey: "order_profit:pay-fee-invalid", Status: resellerdomain.LedgerStatusAvailable, AvailableAt: &now}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("seed ledger failed: %v", err)
+	}
+	repo := resellergormstore.New(db)
+	svc := newResellerAccountingTestHarness(repo, 0)
+	req, err := svc.withdraw.ApplyWithdraw(profile.ID, resellercontract.WithdrawApplyInput{Amount: decimal.NewFromInt(10), Currency: "USD", Channel: "usdt", Account: "T-address"})
+	if err != nil {
+		t.Fatalf("apply withdraw failed: %v", err)
+	}
+	for _, raw := range []string{"-0.01", "10", "10.01"} {
+		if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.RequireFromString(raw))); !errors.Is(err, resellercontract.ErrWithdrawFeeInvalid) {
+			t.Fatalf("fee %s must be rejected, got %v", raw, err)
+		}
+	}
+	// 未经过 money.FromDecimal 规整的三位小数也必须按分归一化后再比较：
+	// 9.999 四舍五入后等于提现金额，不能被当成合法手续费。
+	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.Amount{Decimal: decimal.RequireFromString("9.999")}); !errors.Is(err, resellercontract.ErrWithdrawFeeInvalid) {
+		t.Fatalf("unnormalized fee 9.999 must be rejected, got %v", err)
+	}
+	var stored resellerdomain.WithdrawRequest
+	if err := db.First(&stored, req.ID).Error; err != nil {
+		t.Fatalf("load withdraw failed: %v", err)
+	}
+	if stored.Status != resellerdomain.WithdrawStatusPending {
+		t.Fatalf("invalid fee must not change status, got %s", stored.Status)
+	}
+	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.RequireFromString("2"))); err != nil {
+		t.Fatalf("valid fee should still be accepted after rejection, got %v", err)
 	}
 }
 
@@ -1081,7 +1161,7 @@ func TestResellerAccountingPayPartialWithdrawKeepsRemainingAvailableBalance(t *t
 	if err != nil {
 		t.Fatalf("apply withdraw failed: %v", err)
 	}
-	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, ""); err != nil {
+	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.FromDecimal(decimal.Zero)); err != nil {
 		t.Fatalf("pay withdraw failed: %v", err)
 	}
 	var balance resellerdomain.BalanceAccount

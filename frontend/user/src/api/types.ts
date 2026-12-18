@@ -251,6 +251,10 @@ export interface ResellerApplyPayload {
     reason?: string
 }
 
+export interface ResellerDefaultMarkupPayload {
+    default_markup_percent: string
+}
+
 export interface ResellerCustomDomainPayload {
     domain: string
 }
@@ -394,6 +398,8 @@ export interface ResellerLedgerData {
 export interface ResellerWithdrawData {
     id: number
     amount: string
+    fee_amount?: string
+    actual_amount?: string
     currency: string
     channel: string
     account: string
